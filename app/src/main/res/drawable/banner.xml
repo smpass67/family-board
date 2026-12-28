@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#0B1120" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#162033" android:pathData="M20,24h280v132h-280z" />
+    <path android:fillColor="#38BDF8" android:pathData="M20,24h280v6h-280z" />
+    <!-- Mini 5-column calendar motif -->
+    <path android:fillColor="#1E293B" android:pathData="M34,44h38v96h-38z M78,44h38v96h-38z M122,44h38v96h-38z M166,44h38v96h-38z" />
+    <path android:fillColor="#38BDF8" android:pathData="M38,56h30v12h-30z" />
+    <path android:fillColor="#34D399" android:pathData="M82,74h30v12h-30z" />
+    <path android:fillColor="#F472B6" android:pathData="M126,56h30v12h-30z" />
+    <path android:fillColor="#A78BFA" android:pathData="M170,92h30v12h-30z" />
+    <!-- Right sidebar motif (weather sun + to-do lines) -->
+    <path android:fillColor="#FBBF24" android:pathData="M252,60 m-14,0 a14,14 0 1,0 28,0 a14,14 0 1,0 -28,0" />
+    <path android:fillColor="#94A3B8" android:pathData="M222,94h64v7h-64z M222,110h52v7h-52z M222,126h58v7h-58z" />
+</vector>

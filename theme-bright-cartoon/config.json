@@ -1,0 +1,14 @@
+{
+  "wallpaper": true,
+  "wallpaper_dim": 0,
+  "background_color": "#1474DA",
+  "ambient_glow": false,
+  "dock_glass": true,
+  "dock_opacity": 70,
+  "dock_even_padding": true,
+  "header_white": true,
+  "greeting_name": "",
+  "clock_wallpaper": true,
+  "clock_wallpaper_dim": 25,
+  "top_bar_apps": ["com.simon.familyboard"]
+}
