@@ -31,9 +31,12 @@ import java.util.concurrent.Executors;
  * Shared dark-mode 16:9 Family Dashboard view used by both MainActivity (always-on app)
  * and FamilyBoardDream (Fire TV screensaver).
  *
- * Layout:
- *  - Top Strip: Live Clock + Date (left) | Today Weather + 5-Day Forecast Strip (center-right) | Setup pill
- *  - Main Body: 5-Column Family Calendar (left 72%) | Family To-Do List (right 28%)
+ * Includes:
+ *  - Live Clock + Date | Today Weather (with sunrise/sunset & smart alert pill) + 5-Day Forecast | Add Task pill
+ *  - Slim Calendar Status Bar: "Next up" / "Now" countdown pill + colour-coded calendar legend
+ *  - 5-Column Family Calendar (past events faded, live NOW highlight, bin day badges, 5-day dinner planner footer)
+ *  - Family Sticky Note banner
+ *  - Family To-Do List with daily/weekly recurring chores
  */
 public final class DashboardView extends FrameLayout implements Store.Listener {
 
@@ -43,6 +46,8 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     private static final int BG_EVENT = 0xFF1A2438;
     private static final int BORDER_CARD = 0xFF1F2B40;
     private static final int ACCENT_CYAN = 0xFF38BDF8;
+    private static final int ACCENT_GREEN = 0xFF34D399;
+    private static final int ACCENT_AMBER = 0xFFFBBF24;
     private static final int TEXT_PRIMARY = 0xFFF8FAFC;
     private static final int TEXT_SECONDARY = 0xFF94A3B8;
     private static final int TEXT_MUTED = 0xFF64748B;
@@ -67,21 +72,29 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     private final WeatherIconView todayIcon;
     private final TextView todayTemp;
     private final TextView todayCity;
+    private final TextView todayAlertBadge;
     private final TextView todayMeta;
     private final LinearLayout forecastStrip;
 
-    // Calendar & To-do containers
+    // Calendar header strip (Next Up + Legend) & columns
+    private final LinearLayout calStatusBar;
+    private final TextView nextUpPill;
+    private final LinearLayout calLegendRow;
     private final LinearLayout calendarColumnsRow;
+    private final TextView stickyNoteBar;
     private final TextView calendarHintBar;
+
+    // To-do views
     private final LinearLayout todoListContainer;
     private final TextView todoBadge;
     private final TextView todoFooter;
-    private TextView setupPill;
+    private TextView addTaskPill;
 
     private volatile List<IcalParser.CalEvent> currentEvents = new ArrayList<>();
     private volatile String lastCalError = "";
     private volatile WeatherClient.WeatherData currentWeather;
     private int shiftStep = 0;
+    private long lastCalendarRenderMinute = -1;
 
     private static final float[][] PIXEL_SHIFTS = {
             {0f, 0f}, {3f, 0f}, {3f, 3f}, {0f, 3f}, {-3f, 3f}, {-3f, 0f}, {-3f, -3f}, {0f, -3f}
@@ -90,6 +103,12 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     private final Runnable clockTicker = new Runnable() {
         @Override public void run() {
             updateClock();
+            long minuteBucket = System.currentTimeMillis() / 60_000L;
+            if (minuteBucket != lastCalendarRenderMinute) {
+                lastCalendarRenderMinute = minuteBucket;
+                renderCalendars(); // Keep Next Up countdown & past-event fading fresh each minute
+                renderTodos();     // Auto-reset recurring daily/weekly chores at midnight
+            }
             ui.postDelayed(this, 15_000L);
         }
     };
@@ -131,7 +150,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         container = new LinearLayout(ctx);
         container.setOrientation(LinearLayout.VERTICAL);
         int padH = dp(24);
-        int padV = dp(18);
+        int padV = dp(16);
         container.setPadding(padH, padV, padH, padV);
         addView(container, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -141,7 +160,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         topStrip.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        topLp.bottomMargin = dp(14);
+        topLp.bottomMargin = dp(12);
         container.addView(topStrip, topLp);
 
         // Left: Clock & Date
@@ -156,24 +175,23 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
 
         dateView = new TextView(ctx);
         dateView.setTextColor(TEXT_SECONDARY);
-        dateView.setTextSize(13);
+        dateView.setTextSize(12.5f);
         dateView.setAllCaps(true);
         dateView.setLetterSpacing(0.08f);
         clockBox.addView(dateView);
 
         LinearLayout.LayoutParams clockLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clockLp.rightMargin = dp(22);
+        clockLp.rightMargin = dp(20);
         topStrip.addView(clockBox, clockLp);
 
-        // Center-Right: Weather Card (Today + next 5 days)
+        // Center-Right: Weather Card (Today + Sunrise/Sunset + Smart Alert + Next 5 Days)
         LinearLayout weatherCard = new LinearLayout(ctx);
         weatherCard.setOrientation(LinearLayout.HORIZONTAL);
         weatherCard.setGravity(Gravity.CENTER_VERTICAL);
-        weatherCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+        weatherCard.setPadding(dp(14), dp(9), dp(14), dp(9));
         weatherCard.setBackground(roundRect(BG_CARD, BORDER_CARD, 14));
-        LinearLayout.LayoutParams wxCardLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        topStrip.addView(weatherCard, wxCardLp);
+        topStrip.addView(weatherCard, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         // Today Weather block
         LinearLayout todayBlock = new LinearLayout(ctx);
@@ -181,7 +199,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         todayBlock.setGravity(Gravity.CENTER_VERTICAL);
 
         todayIcon = new WeatherIconView(ctx);
-        LinearLayout.LayoutParams tiLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        LinearLayout.LayoutParams tiLp = new LinearLayout.LayoutParams(dp(42), dp(42));
         tiLp.rightMargin = dp(10);
         todayBlock.addView(todayIcon, tiLp);
 
@@ -198,18 +216,34 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
 
         LinearLayout todayTextCol = new LinearLayout(ctx);
         todayTextCol.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout cityAlertRow = new LinearLayout(ctx);
+        cityAlertRow.setOrientation(LinearLayout.HORIZONTAL);
+        cityAlertRow.setGravity(Gravity.CENTER_VERTICAL);
+
         todayCity = new TextView(ctx);
         todayCity.setText(store.getWeatherConfig().city);
         todayCity.setTextColor(TEXT_PRIMARY);
-        todayCity.setTextSize(13);
+        todayCity.setTextSize(13f);
         todayCity.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         todayCity.setSingleLine(true);
-        todayTextCol.addView(todayCity);
+        cityAlertRow.addView(todayCity);
+
+        todayAlertBadge = new TextView(ctx);
+        todayAlertBadge.setTextSize(10f);
+        todayAlertBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        todayAlertBadge.setPadding(dp(7), dp(1.5f), dp(7), dp(1.5f));
+        todayAlertBadge.setVisibility(GONE);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        abLp.leftMargin = dp(8);
+        cityAlertRow.addView(todayAlertBadge, abLp);
+        todayTextCol.addView(cityAlertRow);
 
         todayMeta = new TextView(ctx);
         todayMeta.setText("Loading weather...");
         todayMeta.setTextColor(TEXT_SECONDARY);
-        todayMeta.setTextSize(11f);
+        todayMeta.setTextSize(10.8f);
         todayMeta.setMaxLines(2);
         todayMeta.setLineSpacing(dp(1.5f), 1f);
         todayTextCol.addView(todayMeta);
@@ -221,9 +255,9 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         // Vertical divider inside Weather Card
         View vDiv = new View(ctx);
         vDiv.setBackgroundColor(BORDER_CARD);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(1), dp(42));
-        divLp.leftMargin = dp(16);
-        divLp.rightMargin = dp(12);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(1), dp(44));
+        divLp.leftMargin = dp(14);
+        divLp.rightMargin = dp(10);
         weatherCard.addView(vDiv, divLp);
 
         // 5-Day Forecast Strip
@@ -232,23 +266,23 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         forecastStrip.setGravity(Gravity.CENTER_VERTICAL);
         weatherCard.addView(forecastStrip, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Far-right Setup / QR pill (only in interactive app mode)
+        // Far-right Add Task pill (only in interactive app mode)
         if (interactive) {
-            setupPill = new TextView(ctx);
-            setupPill.setText("Setup");
-            setupPill.setTextColor(TEXT_SECONDARY);
-            setupPill.setTextSize(12.5f);
-            setupPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            setupPill.setPadding(dp(14), dp(10), dp(14), dp(10));
-            setupPill.setFocusable(true);
-            setupPill.setClickable(true);
-            styleSetupPill(false);
-            setupPill.setOnFocusChangeListener((v, f) -> styleSetupPill(f));
-            setupPill.setOnClickListener(v -> openQrSetup());
+            addTaskPill = new TextView(ctx);
+            addTaskPill.setText("Add Task");
+            addTaskPill.setTextColor(TEXT_SECONDARY);
+            addTaskPill.setTextSize(12.5f);
+            addTaskPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            addTaskPill.setPadding(dp(14), dp(10), dp(14), dp(10));
+            addTaskPill.setFocusable(true);
+            addTaskPill.setClickable(true);
+            styleAddTaskPill(false);
+            addTaskPill.setOnFocusChangeListener((v, f) -> styleAddTaskPill(f));
+            addTaskPill.setOnClickListener(v -> openQrSetup());
             LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             spLp.leftMargin = dp(12);
-            topStrip.addView(setupPill, spLp);
+            topStrip.addView(addTaskPill, spLp);
         }
 
         // ===================== MAIN AREA (72% Calendar / 28% To-Do) =====================
@@ -257,18 +291,64 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         container.addView(mainRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Left 72%: 5-Day Family Calendar Wrapper
+        // Left 72%: Calendar Status Strip + 5-Day Columns + Sticky Note / Hint
         LinearLayout calWrapper = new LinearLayout(ctx);
         calWrapper.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams calWrapLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 72f);
         calWrapLp.rightMargin = dp(14);
         mainRow.addView(calWrapper, calWrapLp);
 
+        // Slim Calendar Status Bar (Next Up pill on left + Calendar Colour Legend on right)
+        calStatusBar = new LinearLayout(ctx);
+        calStatusBar.setOrientation(LinearLayout.HORIZONTAL);
+        calStatusBar.setGravity(Gravity.CENTER_VERTICAL);
+        calStatusBar.setVisibility(GONE);
+        LinearLayout.LayoutParams csbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        csbLp.bottomMargin = dp(8);
+        calWrapper.addView(calStatusBar, csbLp);
+
+        nextUpPill = new TextView(ctx);
+        nextUpPill.setTextSize(11.5f);
+        nextUpPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        nextUpPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        nextUpPill.setSingleLine(true);
+        nextUpPill.setEllipsize(TextUtils.TruncateAt.END);
+        nextUpPill.setVisibility(GONE);
+        calStatusBar.addView(nextUpPill, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        View spacer = new View(ctx);
+        calStatusBar.addView(spacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
+
+        calLegendRow = new LinearLayout(ctx);
+        calLegendRow.setOrientation(LinearLayout.HORIZONTAL);
+        calLegendRow.setGravity(Gravity.CENTER_VERTICAL);
+        calStatusBar.addView(calLegendRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 5 Day Columns
         calendarColumnsRow = new LinearLayout(ctx);
         calendarColumnsRow.setOrientation(LinearLayout.HORIZONTAL);
         calWrapper.addView(calendarColumnsRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        // Family Sticky Note Banner
+        stickyNoteBar = new TextView(ctx);
+        stickyNoteBar.setTextColor(0xFFFEF3C7);
+        stickyNoteBar.setTextSize(12.5f);
+        stickyNoteBar.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        stickyNoteBar.setPadding(dp(12), dp(7), dp(12), dp(7));
+        stickyNoteBar.setBackground(roundRect(0xFF231D11, 0xFF92600A, 10));
+        stickyNoteBar.setSingleLine(true);
+        stickyNoteBar.setEllipsize(TextUtils.TruncateAt.END);
+        stickyNoteBar.setVisibility(GONE);
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        noteLp.topMargin = dp(8);
+        calWrapper.addView(stickyNoteBar, noteLp);
+
+        // Setup Hint / Warning Bar
         calendarHintBar = new TextView(ctx);
         calendarHintBar.setTextColor(TEXT_SECONDARY);
         calendarHintBar.setTextSize(11.5f);
@@ -427,14 +507,33 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         if (w == null) {
             todayCity.setText(store.getWeatherConfig().city);
             todayMeta.setText("Fetching forecast...");
+            todayAlertBadge.setVisibility(GONE);
             return;
         }
         todayIcon.setIcon(WeatherClient.iconFor(w.currentWmoCode, w.isDay));
         todayTemp.setText(w.currentTemp + "°");
         todayCity.setText(w.city);
+
+        String alert = w.smartAlert();
+        if (!alert.isEmpty()) {
+            todayAlertBadge.setText(alert);
+            boolean coldOrRain = alert.contains("Frost") || alert.contains("Umbrella") || alert.contains("Snow");
+            int bgCol = coldOrRain ? 0xFF102A43 : 0xFF3B240A;
+            int bdrCol = coldOrRain ? ACCENT_CYAN : ACCENT_AMBER;
+            int txtCol = coldOrRain ? 0xFFBAE6FD : 0xFFFDE68A;
+            todayAlertBadge.setTextColor(txtCol);
+            todayAlertBadge.setBackground(roundRect(bgCol, bdrCol, 8));
+            todayAlertBadge.setVisibility(VISIBLE);
+        } else {
+            todayAlertBadge.setVisibility(GONE);
+        }
+
+        String sunLine = (!w.sunrise.isEmpty() && !w.sunset.isEmpty())
+                ? ("↑ " + w.sunrise + "  ↓ " + w.sunset + " · " + w.todayRainChance + "% rain")
+                : (w.todayRainChance + "% rain");
         todayMeta.setText(WeatherClient.describe(w.currentWmoCode)
-                + " · Feels " + w.feelsLike + "°\n"
-                + w.todayRainChance + "% rain · " + w.windMph + " mph");
+                + " · Feels " + w.feelsLike + "° · " + w.windMph + " mph\n"
+                + sunLine);
 
         forecastStrip.removeAllViews();
         int shown = Math.min(5, w.nextDays.size());
@@ -484,11 +583,79 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         calendarColumnsRow.removeAllViews();
         LocalDate today = LocalDate.now();
         ZoneId zone = ZoneId.systemDefault();
+        long nowMs = System.currentTimeMillis();
 
         Map<LocalDate, List<IcalParser.CalEvent>> byDay = new HashMap<>();
+        IcalParser.CalEvent currentNowEvent = null;
+        IcalParser.CalEvent nextUpcomingToday = null;
+
         for (IcalParser.CalEvent ev : currentEvents) {
             byDay.computeIfAbsent(ev.day, k -> new ArrayList<>()).add(ev);
+            if (!ev.allDay && ev.day.equals(today)) {
+                if (ev.startMillis <= nowMs && ev.endMillis > nowMs && currentNowEvent == null) {
+                    currentNowEvent = ev;
+                } else if (ev.startMillis > nowMs && nextUpcomingToday == null) {
+                    nextUpcomingToday = ev;
+                }
+            }
         }
+
+        // ---- Next Up Pill + Calendar Colour Legend ----
+        List<Store.CalendarSource> sources = store.getCalendars();
+        List<Store.CalendarSource> activeSources = new ArrayList<>();
+        for (Store.CalendarSource s : sources) {
+            if (s.enabled) activeSources.add(s);
+        }
+
+        boolean showNextUp = false;
+        if (currentNowEvent != null) {
+            long minsLeft = Math.max(1, (currentNowEvent.endMillis - nowMs) / 60_000L);
+            nextUpPill.setText("NOW · " + currentNowEvent.title + " (" + formatRelMins(minsLeft) + " left)");
+            nextUpPill.setTextColor(0xFFA7F3D0);
+            nextUpPill.setBackground(roundRect(0xFF0E2F26, ACCENT_GREEN, 10));
+            nextUpPill.setVisibility(VISIBLE);
+            showNextUp = true;
+        } else if (nextUpcomingToday != null) {
+            long minsUntil = Math.max(1, (nextUpcomingToday.startMillis - nowMs) / 60_000L);
+            nextUpPill.setText("NEXT UP · " + nextUpcomingToday.title + " in " + formatRelMins(minsUntil));
+            nextUpPill.setTextColor(0xFFBAE6FD);
+            nextUpPill.setBackground(roundRect(0xFF0F2740, ACCENT_CYAN, 10));
+            nextUpPill.setVisibility(VISIBLE);
+            showNextUp = true;
+        } else {
+            nextUpPill.setVisibility(GONE);
+        }
+
+        calLegendRow.removeAllViews();
+        for (Store.CalendarSource src : activeSources) {
+            LinearLayout chip = new LinearLayout(getContext());
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            chLp.leftMargin = dp(12);
+            calLegendRow.addView(chip, chLp);
+
+            View dot = new View(getContext());
+            GradientDrawable dg = new GradientDrawable();
+            dg.setShape(GradientDrawable.OVAL);
+            dg.setColor(src.colorInt());
+            dot.setBackground(dg);
+            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+            dotLp.rightMargin = dp(5);
+            chip.addView(dot, dotLp);
+
+            TextView lbl = new TextView(getContext());
+            lbl.setText(src.name);
+            lbl.setTextColor(TEXT_SECONDARY);
+            lbl.setTextSize(11f);
+            chip.addView(lbl);
+        }
+        calStatusBar.setVisibility((showNextUp || !activeSources.isEmpty()) ? VISIBLE : GONE);
+
+        // ---- 5 Equal Day Columns (with Bin Day badges + 5-day Meal Planner footer) ----
+        List<Store.BinSchedule> bins = store.getBins();
+        Map<String, String> meals = store.getMeals();
 
         for (int i = 0; i < 5; i++) {
             LocalDate day = today.plusDays(i);
@@ -496,7 +663,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
 
             LinearLayout col = new LinearLayout(getContext());
             col.setOrientation(LinearLayout.VERTICAL);
-            col.setPadding(dp(10), dp(10), dp(10), dp(10));
+            col.setPadding(dp(10), dp(10), dp(10), dp(9));
             col.setBackground(roundRect(isToday ? BG_TODAY : BG_CARD, isToday ? ACCENT_CYAN : BORDER_CARD, 14));
 
             LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
@@ -519,13 +686,33 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             numTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            numLp.bottomMargin = dp(8);
+            numLp.bottomMargin = dp(6);
             col.addView(numTv, numLp);
+
+            // Bin / Recycling Day badges for this date
+            for (Store.BinSchedule b : bins) {
+                if (b.matchesDate(day)) {
+                    TextView binChip = new TextView(getContext());
+                    binChip.setText("BIN · " + b.label);
+                    binChip.setTextColor(0xFFFFFFFF);
+                    binChip.setTextSize(10f);
+                    binChip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    binChip.setSingleLine(true);
+                    binChip.setEllipsize(TextUtils.TruncateAt.END);
+                    binChip.setPadding(dp(7), dp(3), dp(7), dp(3));
+                    int tinted = (0x3A << 24) | (b.colorInt() & 0x00FFFFFF);
+                    binChip.setBackground(roundRect(tinted, b.colorInt(), 7));
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    bLp.bottomMargin = dp(6);
+                    col.addView(binChip, bLp);
+                }
+            }
 
             View sep = new View(getContext());
             sep.setBackgroundColor(isToday ? 0x5538BDF8 : BORDER_CARD);
             LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
-            sepLp.bottomMargin = dp(8);
+            sepLp.bottomMargin = dp(7);
             col.addView(sep, sepLp);
 
             ScrollView sv = new ScrollView(getContext());
@@ -545,14 +732,53 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
                 evList.addView(empty);
             } else {
                 for (IcalParser.CalEvent ev : list) {
-                    evList.addView(buildEventCard(ev, zone));
+                    evList.addView(buildEventCard(ev, zone, isToday, nowMs));
                 }
+            }
+
+            // 5-Day Meal Planner Footer (shown only when a dinner is set for this date)
+            String meal = meals.get(day.toString());
+            if (meal != null && !meal.isEmpty()) {
+                LinearLayout mealBox = new LinearLayout(getContext());
+                mealBox.setOrientation(LinearLayout.VERTICAL);
+                mealBox.setPadding(dp(8), dp(6), dp(8), dp(6));
+                mealBox.setBackground(roundRect(0xFF1A1D28, 0xFF334155, 8));
+                LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                mLp.topMargin = dp(7);
+
+                TextView mLbl = new TextView(getContext());
+                mLbl.setText("DINNER");
+                mLbl.setTextColor(ACCENT_AMBER);
+                mLbl.setTextSize(9f);
+                mLbl.setLetterSpacing(0.10f);
+                mLbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                mealBox.addView(mLbl);
+
+                TextView mVal = new TextView(getContext());
+                mVal.setText(meal);
+                mVal.setTextColor(TEXT_PRIMARY);
+                mVal.setTextSize(11.5f);
+                mVal.setMaxLines(2);
+                mVal.setEllipsize(TextUtils.TruncateAt.END);
+                mealBox.addView(mVal);
+
+                col.addView(mealBox, mLp);
             }
         }
 
-        List<Store.CalendarSource> sources = store.getCalendars();
+        // ---- Sticky Note Banner ----
+        String note = store.getStickyNote();
+        if (!note.isEmpty()) {
+            stickyNoteBar.setText("NOTE · " + note);
+            stickyNoteBar.setVisibility(VISIBLE);
+        } else {
+            stickyNoteBar.setVisibility(GONE);
+        }
+
+        // ---- Setup Hint / Sync Warning ----
         if (sources.isEmpty()) {
-            calendarHintBar.setText("No Google Calendar linked yet — open " + LocalWebServer.getUrl() + " on your phone (or select Setup) to paste your Secret .ics URL.");
+            calendarHintBar.setText("No Google Calendar linked yet — open " + LocalWebServer.getUrl() + " on your phone (or select Add Task) to link a calendar.");
             calendarHintBar.setTextColor(TEXT_SECONDARY);
             calendarHintBar.setVisibility(VISIBLE);
         } else if (!lastCalError.isEmpty()) {
@@ -564,7 +790,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         }
     }
 
-    private View buildEventCard(IcalParser.CalEvent ev, ZoneId zone) {
+    private View buildEventCard(IcalParser.CalEvent ev, ZoneId zone, boolean isToday, long nowMs) {
         if (ev.allDay) {
             TextView pill = new TextView(getContext());
             pill.setText(ev.title);
@@ -583,10 +809,15 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             return pill;
         }
 
+        boolean isPast = isToday && ev.endMillis <= nowMs;
+        boolean isNow = isToday && ev.startMillis <= nowMs && ev.endMillis > nowMs;
+
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), dp(6), dp(8), dp(6));
-        row.setBackground(roundRect(BG_EVENT, 0xFF24324B, 8));
+        row.setBackground(roundRect(isNow ? 0xFF132D2B : BG_EVENT, isNow ? ACCENT_GREEN : 0xFF24324B, 8));
+        if (isPast) row.setAlpha(0.42f);
+
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(6);
@@ -594,7 +825,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
 
         View bar = new View(getContext());
         GradientDrawable barBg = new GradientDrawable();
-        barBg.setColor(ev.color);
+        barBg.setColor(isNow ? ACCENT_GREEN : ev.color);
         barBg.setCornerRadius(dp(2));
         bar.setBackground(barBg);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(3.5f), LinearLayout.LayoutParams.MATCH_PARENT);
@@ -607,8 +838,8 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         String startStr = Instant.ofEpochMilli(ev.startMillis).atZone(zone).format(TIME_FMT);
         String endStr = Instant.ofEpochMilli(ev.endMillis).atZone(zone).format(TIME_FMT);
         TextView timeTv = new TextView(getContext());
-        timeTv.setText(startStr + "–" + endStr);
-        timeTv.setTextColor(ev.color);
+        timeTv.setText((isNow ? "NOW · " : "") + startStr + "–" + endStr);
+        timeTv.setTextColor(isNow ? ACCENT_GREEN : ev.color);
         timeTv.setTextSize(10.5f);
         timeTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         txtCol.addView(timeTv);
@@ -650,7 +881,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
 
         if (ordered.isEmpty()) {
             TextView empty = new TextView(getContext());
-            empty.setText("All caught up!\nAdd tasks from your phone.");
+            empty.setText("All caught up!\nSelect Add Task to add from your phone.");
             empty.setTextColor(TEXT_MUTED);
             empty.setTextSize(12.5f);
             empty.setPadding(dp(4), dp(12), dp(4), dp(12));
@@ -686,7 +917,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             GradientDrawable chkBg = new GradientDrawable();
             chkBg.setCornerRadius(dp(5));
             if (item.done) {
-                chkBg.setColor(0xFF34D399);
+                chkBg.setColor(ACCENT_GREEN);
             } else {
                 chkBg.setColor(0x00000000);
                 chkBg.setStroke(dp(1.5f), item.colorInt());
@@ -708,9 +939,15 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             tv.setEllipsize(TextUtils.TruncateAt.END);
             txtCol.addView(tv);
 
-            if (item.tag != null && !item.tag.isEmpty()) {
+            StringBuilder meta = new StringBuilder();
+            if (item.tag != null && !item.tag.isEmpty()) meta.append(item.tag);
+            if (item.recur != null && !"none".equals(item.recur)) {
+                if (meta.length() > 0) meta.append(" · ");
+                meta.append("daily".equals(item.recur) ? "↻ Daily" : "↻ Weekly");
+            }
+            if (meta.length() > 0) {
                 TextView tagTv = new TextView(getContext());
-                tagTv.setText(item.tag);
+                tagTv.setText(meta.toString());
                 tagTv.setTextSize(10f);
                 tagTv.setTextColor(item.done ? TEXT_MUTED : item.colorInt());
                 txtCol.addView(tagTv);
@@ -721,6 +958,13 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         }
     }
 
+    private static String formatRelMins(long mins) {
+        if (mins < 60) return mins + "m";
+        long h = mins / 60;
+        long m = mins % 60;
+        return m == 0 ? (h + "h") : (h + "h " + m + "m");
+    }
+
     private void styleTodoRow(LinearLayout row, boolean focused, boolean done) {
         if (focused) {
             row.setBackground(roundRect(0xFF1D3354, ACCENT_CYAN, 10));
@@ -729,14 +973,14 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         }
     }
 
-    private void styleSetupPill(boolean focused) {
-        if (setupPill == null) return;
+    private void styleAddTaskPill(boolean focused) {
+        if (addTaskPill == null) return;
         if (focused) {
-            setupPill.setBackground(roundRect(ACCENT_CYAN, ACCENT_CYAN, 20));
-            setupPill.setTextColor(0xFF04101F);
+            addTaskPill.setBackground(roundRect(ACCENT_CYAN, ACCENT_CYAN, 20));
+            addTaskPill.setTextColor(0xFF04101F);
         } else {
-            setupPill.setBackground(roundRect(BG_CARD, BORDER_CARD, 20));
-            setupPill.setTextColor(TEXT_SECONDARY);
+            addTaskPill.setBackground(roundRect(BG_CARD, BORDER_CARD, 20));
+            addTaskPill.setTextColor(TEXT_SECONDARY);
         }
     }
 

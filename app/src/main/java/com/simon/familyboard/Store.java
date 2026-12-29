@@ -1,4 +1,4 @@
-package com.simon.familyboard;
+﻿package com.simon.familyboard;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -9,19 +9,31 @@ import android.os.Looper;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.WeekFields;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Persistent app state (calendars, to-dos, weather config, and last-fetched caches).
+ * Persistent app state: calendars, to-dos (with daily/weekly recurrence), bin schedules,
+ * 5-day meal planner, family sticky note, weather config, and last-fetched caches.
  */
 public final class Store {
     private static final String PREFS = "family_board_prefs";
     private static final String KEY_CALENDARS = "calendars_json";
     private static final String KEY_TODOS = "todos_json";
     private static final String KEY_TODOS_INIT = "todos_seeded";
+    private static final String KEY_BINS = "bins_json";
+    private static final String KEY_MEALS = "meals_json";
+    private static final String KEY_NOTE = "sticky_note";
     private static final String KEY_CITY = "weather_city";
     private static final String KEY_LAT = "weather_lat";
     private static final String KEY_LON = "weather_lon";
@@ -62,17 +74,53 @@ public final class Store {
         public boolean done;
         public String tag;
         public String colorHex;
+        public String recur;     // "none", "daily", "weekly"
+        public String doneDate;  // YYYY-MM-DD when marked done
 
-        public TodoItem(String id, String text, boolean done, String tag, String colorHex) {
+        public TodoItem(String id, String text, boolean done, String tag, String colorHex, String recur, String doneDate) {
             this.id = id;
             this.text = text;
             this.done = done;
             this.tag = tag;
             this.colorHex = colorHex;
+            this.recur = (recur == null || recur.isEmpty()) ? "none" : recur;
+            this.doneDate = doneDate == null ? "" : doneDate;
         }
 
         public int colorInt() {
             try { return Color.parseColor(colorHex); } catch (Exception e) { return 0xFF38BDF8; }
+        }
+    }
+
+    public static final class BinSchedule {
+        public String id;
+        public String label;
+        public String colorHex;
+        public int everyWeeks;     // 1 = weekly, 2 = fortnightly
+        public String anchorDate;  // YYYY-MM-DD of a known collection date
+
+        public BinSchedule(String id, String label, String colorHex, int everyWeeks, String anchorDate) {
+            this.id = id;
+            this.label = label;
+            this.colorHex = colorHex;
+            this.everyWeeks = Math.max(1, everyWeeks);
+            this.anchorDate = anchorDate;
+        }
+
+        public int colorInt() {
+            try { return Color.parseColor(colorHex); } catch (Exception e) { return 0xFF34D399; }
+        }
+
+        public boolean matchesDate(LocalDate day) {
+            try {
+                LocalDate anchor = LocalDate.parse(anchorDate);
+                if (day.getDayOfWeek() != anchor.getDayOfWeek()) return false;
+                long daysDiff = ChronoUnit.DAYS.between(anchor, day);
+                long weeksDiff = Math.floorDiv(daysDiff, 7L);
+                return Math.floorMod(weeksDiff, (long) everyWeeks) == 0L;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 
@@ -128,9 +176,9 @@ public final class Store {
         if (prefs.getBoolean(KEY_TODOS_INIT, false)) return;
         List<TodoItem> seed = new ArrayList<>();
         seed.add(new TodoItem(UUID.randomUUID().toString(),
-                "Scan Setup QR from your phone to add Google Calendar", false, "Setup", "#38BDF8"));
+                "Select Add Task (top right) to scan QR from your phone", false, "Setup", "#38BDF8", "none", ""));
         seed.add(new TodoItem(UUID.randomUUID().toString(),
-                "Press OK on any task to mark it done", false, "Tip", "#34D399"));
+                "Press OK on any task to mark it done", false, "Tip", "#34D399", "none", ""));
         saveTodosInternal(seed);
         prefs.edit().putBoolean(KEY_TODOS_INIT, true).apply();
     }
@@ -204,24 +252,52 @@ public final class Store {
         saveCalendars(list);
     }
 
-    // ---- To-Dos ----
+    // ---- To-Dos (with automatic daily/weekly chore reset) ----
 
     public synchronized List<TodoItem> getTodos() {
         List<TodoItem> list = new ArrayList<>();
         String raw = prefs.getString(KEY_TODOS, "[]");
+        boolean dirty = false;
+        LocalDate today = LocalDate.now();
+        WeekFields wf = WeekFields.ISO;
+        int curWeek = today.get(wf.weekOfWeekBasedYear());
+        int curWeekYear = today.get(wf.weekBasedYear());
+
         try {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                list.add(new TodoItem(
+                TodoItem item = new TodoItem(
                         o.optString("id", UUID.randomUUID().toString()),
                         o.optString("text", ""),
                         o.optBoolean("done", false),
                         o.optString("tag", ""),
-                        o.optString("color", "#38BDF8")
-                ));
+                        o.optString("color", "#38BDF8"),
+                        o.optString("recur", "none"),
+                        o.optString("doneDate", "")
+                );
+                if (item.done && !"none".equals(item.recur) && !item.doneDate.isEmpty()) {
+                    try {
+                        LocalDate dd = LocalDate.parse(item.doneDate);
+                        if ("daily".equals(item.recur) && dd.isBefore(today)) {
+                            item.done = false;
+                            item.doneDate = "";
+                            dirty = true;
+                        } else if ("weekly".equals(item.recur)) {
+                            int dw = dd.get(wf.weekOfWeekBasedYear());
+                            int dy = dd.get(wf.weekBasedYear());
+                            if (dy < curWeekYear || (dy == curWeekYear && dw < curWeek)) {
+                                item.done = false;
+                                item.doneDate = "";
+                                dirty = true;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+                list.add(item);
             }
         } catch (Exception ignored) {}
+        if (dirty) saveTodosInternal(list);
         return list;
     }
 
@@ -235,20 +311,25 @@ public final class Store {
                 o.put("done", t.done);
                 o.put("tag", t.tag);
                 o.put("color", t.colorHex);
+                o.put("recur", t.recur);
+                o.put("doneDate", t.doneDate);
                 arr.put(o);
             } catch (Exception ignored) {}
         }
         prefs.edit().putString(KEY_TODOS, arr.toString()).apply();
     }
 
-    public synchronized TodoItem addTodo(String text, String tag, String colorHex) {
+    public synchronized TodoItem addTodo(String text, String tag, String colorHex, String recur) {
         List<TodoItem> list = getTodos();
+        String r = ("daily".equals(recur) || "weekly".equals(recur)) ? recur : "none";
         TodoItem item = new TodoItem(
                 UUID.randomUUID().toString(),
                 text == null ? "" : text.trim(),
                 false,
                 tag == null ? "" : tag.trim(),
-                (colorHex == null || !colorHex.startsWith("#")) ? "#38BDF8" : colorHex.trim()
+                (colorHex == null || !colorHex.startsWith("#")) ? "#38BDF8" : colorHex.trim(),
+                r,
+                ""
         );
         if (item.text.isEmpty()) return item;
         list.add(0, item);
@@ -260,7 +341,11 @@ public final class Store {
     public synchronized void toggleTodo(String id) {
         List<TodoItem> list = getTodos();
         for (TodoItem t : list) {
-            if (t.id.equals(id)) { t.done = !t.done; break; }
+            if (t.id.equals(id)) {
+                t.done = !t.done;
+                t.doneDate = t.done ? LocalDate.now().toString() : "";
+                break;
+            }
         }
         saveTodosInternal(list);
         notifyListeners(false);
@@ -280,9 +365,115 @@ public final class Store {
         List<TodoItem> list = getTodos();
         List<TodoItem> next = new ArrayList<>();
         for (TodoItem t : list) {
-            if (!t.done) next.add(t);
+            // Keep recurring chores even if completed today; clear only one-off completed items
+            if (!t.done || !"none".equals(t.recur)) next.add(t);
         }
         saveTodosInternal(next);
+        notifyListeners(false);
+    }
+
+    // ---- Bin Schedules ----
+
+    public synchronized List<BinSchedule> getBins() {
+        List<BinSchedule> list = new ArrayList<>();
+        String raw = prefs.getString(KEY_BINS, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                list.add(new BinSchedule(
+                        o.optString("id", UUID.randomUUID().toString()),
+                        o.optString("label", "Bin"),
+                        o.optString("color", "#34D399"),
+                        o.optInt("everyWeeks", 1),
+                        o.optString("anchorDate", LocalDate.now().toString())
+                ));
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    private void saveBinsInternal(List<BinSchedule> list) {
+        JSONArray arr = new JSONArray();
+        for (BinSchedule b : list) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", b.id);
+                o.put("label", b.label);
+                o.put("color", b.colorHex);
+                o.put("everyWeeks", b.everyWeeks);
+                o.put("anchorDate", b.anchorDate);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        prefs.edit().putString(KEY_BINS, arr.toString()).apply();
+        notifyListeners(false);
+    }
+
+    public synchronized void addBin(String label, String colorHex, int everyWeeks, String anchorDate) {
+        List<BinSchedule> list = getBins();
+        String cleanLabel = (label == null || label.trim().isEmpty()) ? "Bin" : label.trim();
+        String cleanColor = (colorHex == null || !colorHex.startsWith("#")) ? "#34D399" : colorHex.trim();
+        String cleanAnchor = (anchorDate == null || anchorDate.trim().isEmpty()) ? LocalDate.now().toString() : anchorDate.trim();
+        try { LocalDate.parse(cleanAnchor); } catch (Exception e) { cleanAnchor = LocalDate.now().toString(); }
+        list.add(new BinSchedule(UUID.randomUUID().toString(), cleanLabel, cleanColor, Math.max(1, Math.min(4, everyWeeks)), cleanAnchor));
+        saveBinsInternal(list);
+    }
+
+    public synchronized void deleteBin(String id) {
+        List<BinSchedule> list = getBins();
+        List<BinSchedule> next = new ArrayList<>();
+        for (BinSchedule b : list) {
+            if (!b.id.equals(id)) next.add(b);
+        }
+        saveBinsInternal(next);
+    }
+
+    // ---- 5-Day Meal Planner (YYYY-MM-DD -> dinner string) ----
+
+    public synchronized Map<String, String> getMeals() {
+        Map<String, String> map = new HashMap<>();
+        String raw = prefs.getString(KEY_MEALS, "{}");
+        try {
+            JSONObject obj = new JSONObject(raw);
+            Iterator<String> keys = obj.keys();
+            LocalDate cutoff = LocalDate.now().minusDays(2);
+            while (keys.hasNext()) {
+                String k = keys.next();
+                String v = obj.optString(k, "").trim();
+                if (!v.isEmpty()) {
+                    try {
+                        if (!LocalDate.parse(k).isBefore(cutoff)) map.put(k, v);
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+        return map;
+    }
+
+    public synchronized void setMeals(Map<String, String> updates) {
+        Map<String, String> cur = getMeals();
+        for (Map.Entry<String, String> e : updates.entrySet()) {
+            String v = e.getValue() == null ? "" : e.getValue().trim();
+            if (v.isEmpty()) cur.remove(e.getKey());
+            else cur.put(e.getKey(), v);
+        }
+        JSONObject obj = new JSONObject();
+        for (Map.Entry<String, String> e : cur.entrySet()) {
+            try { obj.put(e.getKey(), e.getValue()); } catch (Exception ignored) {}
+        }
+        prefs.edit().putString(KEY_MEALS, obj.toString()).apply();
+        notifyListeners(false);
+    }
+
+    // ---- Family Sticky Note ----
+
+    public synchronized String getStickyNote() {
+        return prefs.getString(KEY_NOTE, "").trim();
+    }
+
+    public synchronized void setStickyNote(String note) {
+        prefs.edit().putString(KEY_NOTE, note == null ? "" : note.trim()).apply();
         notifyListeners(false);
     }
 
@@ -343,9 +534,29 @@ public final class Store {
                 o.put("done", t.done);
                 o.put("tag", t.tag);
                 o.put("color", t.colorHex);
+                o.put("recur", t.recur);
                 todos.put(o);
             }
             root.put("todos", todos);
+
+            JSONArray bins = new JSONArray();
+            for (BinSchedule b : getBins()) {
+                JSONObject o = new JSONObject();
+                o.put("id", b.id);
+                o.put("label", b.label);
+                o.put("color", b.colorHex);
+                o.put("everyWeeks", b.everyWeeks);
+                o.put("anchorDate", b.anchorDate);
+                bins.put(o);
+            }
+            root.put("bins", bins);
+
+            JSONObject meals = new JSONObject();
+            for (Map.Entry<String, String> e : getMeals().entrySet()) {
+                meals.put(e.getKey(), e.getValue());
+            }
+            root.put("meals", meals);
+            root.put("stickyNote", getStickyNote());
 
             WeatherConfig wc = getWeatherConfig();
             JSONObject w = new JSONObject();

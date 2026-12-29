@@ -22,7 +22,8 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Clean dark-mode Setup modal showing a scannable QR code for the phone web control page.
+ * Clean dark-mode modal showing a scannable QR code to add tasks, meals, bin days,
+ * sticky notes, and Google Calendars from any phone on home Wi-Fi.
  */
 public final class QrDialog {
 
@@ -44,18 +45,18 @@ public final class QrDialog {
         root.setBackground(bg);
 
         TextView title = new TextView(ctx);
-        title.setText("Manage Family Board from Your Phone");
+        title.setText("Add Task & Manage Family Board");
         title.setTextColor(0xFFF8FAFC);
         title.setTextSize(20);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         root.addView(title);
 
         TextView sub = new TextView(ctx);
-        sub.setText("Scan with any phone on your home Wi-Fi to add Google Calendars, edit To-Dos, or change weather location.");
+        sub.setText("Scan with any phone on your home Wi-Fi to add tasks, post a sticky note, plan dinners, set bin days, or manage Google Calendars.");
         sub.setTextColor(0xFF94A3B8);
         sub.setTextSize(13);
         sub.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams((int) (460 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams((int) (470 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = (int) (8 * d);
         subLp.bottomMargin = (int) (18 * d);
         root.addView(sub, subLp);

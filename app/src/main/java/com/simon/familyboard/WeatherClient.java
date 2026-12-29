@@ -15,7 +15,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Fetches Today + next 5 days weather from Open-Meteo (free, no API key) in Celsius & mph.
+ * Fetches Today + next 5 days weather from Open-Meteo (free, no API key) in Celsius & mph,
+ * including sunrise/sunset times and derived smart alerts (frost, umbrella, wind, snow).
  */
 public final class WeatherClient {
 
@@ -41,15 +42,39 @@ public final class WeatherClient {
         public int todayRainChance;
         public int todayMax;
         public int todayMin;
+        public String sunrise = "";
+        public String sunset = "";
         public final List<DayForecast> nextDays = new ArrayList<>();
         public long fetchedAt;
+
+        /** Returns a short actionable alert label if weather warrants one, or empty string. */
+        public String smartAlert() {
+            if ((currentWmoCode >= 71 && currentWmoCode <= 77) || currentWmoCode == 85 || currentWmoCode == 86) {
+                return "Snow";
+            }
+            if (currentWmoCode >= 95) {
+                return "Storm alert";
+            }
+            int tomorrowMin = nextDays.isEmpty() ? 99 : nextDays.get(0).tempMin;
+            if (todayMin <= 1 || tomorrowMin <= 1) {
+                return "Frost tonight";
+            }
+            if (todayRainChance >= 50 || (currentWmoCode >= 51 && currentWmoCode <= 67)
+                    || (currentWmoCode >= 80 && currentWmoCode <= 82)) {
+                return "Umbrella needed";
+            }
+            if (windMph >= 20) {
+                return "Windy " + windMph + " mph";
+            }
+            return "";
+        }
     }
 
     public static String fetchRaw(double lat, double lon) throws Exception {
         String urlStr = String.format(Locale.US,
                 "https://api.open-meteo.com/v1/forecast?latitude=%.5f&longitude=%.5f"
                         + "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"
-                        + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+                        + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
                         + "&wind_speed_unit=mph&timezone=auto&forecast_days=6",
                 lat, lon);
         return httpGet(urlStr);
@@ -82,6 +107,11 @@ public final class WeatherClient {
             JSONArray maxs = daily.getJSONArray("temperature_2m_max");
             JSONArray mins = daily.getJSONArray("temperature_2m_min");
             JSONArray probs = daily.optJSONArray("precipitation_probability_max");
+            JSONArray rises = daily.optJSONArray("sunrise");
+            JSONArray sets = daily.optJSONArray("sunset");
+
+            if (rises != null && rises.length() > 0) wd.sunrise = extractHHmm(rises.optString(0, ""));
+            if (sets != null && sets.length() > 0) wd.sunset = extractHHmm(sets.optString(0, ""));
 
             for (int i = 0; i < dates.length(); i++) {
                 int mx = (int) Math.round(maxs.optDouble(i, 0));
@@ -105,6 +135,13 @@ public final class WeatherClient {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static String extractHHmm(String iso) {
+        if (iso == null) return "";
+        int t = iso.indexOf('T');
+        if (t >= 0 && iso.length() >= t + 6) return iso.substring(t + 1, t + 6);
+        return "";
     }
 
     public static IconType iconFor(int wmo, boolean isDay) {
