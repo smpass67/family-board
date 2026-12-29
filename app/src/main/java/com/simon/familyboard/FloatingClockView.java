@@ -61,13 +61,16 @@ public final class FloatingClockView extends FrameLayout {
         timeTv = new TextView(ctx);
         timeTv.setTextColor(0xFF4B5563); // Soft dimmed slate-grey for dark rooms & panel longevity
         timeTv.setTextSize(68f);
+        timeTv.setSingleLine(true);
         timeTv.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
         timeTv.setIncludeFontPadding(false);
-        clockGroup.addView(timeTv);
+        clockGroup.addView(timeTv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         dateTv = new TextView(ctx);
         dateTv.setTextColor(0xFF334155);
         dateTv.setTextSize(15f);
+        dateTv.setSingleLine(true);
         dateTv.setAllCaps(true);
         dateTv.setLetterSpacing(0.14f);
         dateTv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
