@@ -34,6 +34,7 @@ public final class Store {
     private static final String KEY_BINS = "bins_json";
     private static final String KEY_MEALS = "meals_json";
     private static final String KEY_NOTE = "sticky_note";
+    private static final String KEY_COUNTDOWNS = "countdowns_json";
     private static final String KEY_CITY = "weather_city";
     private static final String KEY_LAT = "weather_lat";
     private static final String KEY_LON = "weather_lon";
@@ -120,6 +121,32 @@ public final class Store {
                 return Math.floorMod(weeksDiff, (long) everyWeeks) == 0L;
             } catch (Exception e) {
                 return false;
+            }
+        }
+    }
+
+    public static final class CountdownItem {
+        public String id;
+        public String label;
+        public String targetDate; // YYYY-MM-DD
+        public String colorHex;
+
+        public CountdownItem(String id, String label, String targetDate, String colorHex) {
+            this.id = id;
+            this.label = label;
+            this.targetDate = targetDate;
+            this.colorHex = colorHex;
+        }
+
+        public int colorInt() {
+            try { return Color.parseColor(colorHex); } catch (Exception e) { return 0xFFA78BFA; }
+        }
+
+        public long daysRemaining(LocalDate today) {
+            try {
+                return ChronoUnit.DAYS.between(today, LocalDate.parse(targetDate));
+            } catch (Exception e) {
+                return -1;
             }
         }
     }
@@ -412,12 +439,30 @@ public final class Store {
 
     public synchronized void addBin(String label, String colorHex, int everyWeeks, String anchorDate) {
         List<BinSchedule> list = getBins();
-        String cleanLabel = (label == null || label.trim().isEmpty()) ? "Bin" : label.trim();
-        String cleanColor = (colorHex == null || !colorHex.startsWith("#")) ? "#34D399" : colorHex.trim();
+        String cleanLabel = normalizeBinType(label);
+        String cleanColor = (colorHex != null && colorHex.startsWith("#")) ? colorHex.trim() : defaultBinColor(cleanLabel);
         String cleanAnchor = (anchorDate == null || anchorDate.trim().isEmpty()) ? LocalDate.now().toString() : anchorDate.trim();
         try { LocalDate.parse(cleanAnchor); } catch (Exception e) { cleanAnchor = LocalDate.now().toString(); }
         list.add(new BinSchedule(UUID.randomUUID().toString(), cleanLabel, cleanColor, Math.max(1, Math.min(4, everyWeeks)), cleanAnchor));
         saveBinsInternal(list);
+    }
+
+    public static String normalizeBinType(String raw) {
+        if (raw == null) return "Green";
+        String s = raw.trim();
+        if (s.equalsIgnoreCase("Food")) return "Food";
+        if (s.equalsIgnoreCase("Green")) return "Green";
+        if (s.equalsIgnoreCase("Blue")) return "Blue";
+        if (s.equalsIgnoreCase("All")) return "All";
+        return s.isEmpty() ? "Green" : s;
+    }
+
+    public static String defaultBinColor(String type) {
+        if ("Food".equalsIgnoreCase(type)) return "#F59E0B";
+        if ("Green".equalsIgnoreCase(type)) return "#22C55E";
+        if ("Blue".equalsIgnoreCase(type)) return "#3B82F6";
+        if ("All".equalsIgnoreCase(type)) return "#A855F7";
+        return "#22C55E";
     }
 
     public synchronized void deleteBin(String id) {
@@ -475,6 +520,61 @@ public final class Store {
     public synchronized void setStickyNote(String note) {
         prefs.edit().putString(KEY_NOTE, note == null ? "" : note.trim()).apply();
         notifyListeners(false);
+    }
+
+    // ---- Countdowns (Upcoming Milestones) ----
+
+    public synchronized List<CountdownItem> getCountdowns() {
+        List<CountdownItem> list = new ArrayList<>();
+        String raw = prefs.getString(KEY_COUNTDOWNS, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                list.add(new CountdownItem(
+                        o.optString("id", UUID.randomUUID().toString()),
+                        o.optString("label", ""),
+                        o.optString("targetDate", LocalDate.now().toString()),
+                        o.optString("color", "#A78BFA")
+                ));
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    private void saveCountdownsInternal(List<CountdownItem> list) {
+        JSONArray arr = new JSONArray();
+        for (CountdownItem c : list) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", c.id);
+                o.put("label", c.label);
+                o.put("targetDate", c.targetDate);
+                o.put("color", c.colorHex);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        prefs.edit().putString(KEY_COUNTDOWNS, arr.toString()).apply();
+        notifyListeners(false);
+    }
+
+    public synchronized void addCountdown(String label, String targetDate, String colorHex) {
+        if (label == null || label.trim().isEmpty()) return;
+        String cleanDate = (targetDate == null || targetDate.trim().isEmpty()) ? LocalDate.now().toString() : targetDate.trim();
+        try { LocalDate.parse(cleanDate); } catch (Exception e) { return; }
+        String cleanColor = (colorHex == null || !colorHex.startsWith("#")) ? "#A78BFA" : colorHex.trim();
+        List<CountdownItem> list = getCountdowns();
+        list.add(new CountdownItem(UUID.randomUUID().toString(), label.trim(), cleanDate, cleanColor));
+        saveCountdownsInternal(list);
+    }
+
+    public synchronized void deleteCountdown(String id) {
+        List<CountdownItem> list = getCountdowns();
+        List<CountdownItem> next = new ArrayList<>();
+        for (CountdownItem c : list) {
+            if (!c.id.equals(id)) next.add(c);
+        }
+        saveCountdownsInternal(next);
     }
 
     // ---- Weather config & caches ----
@@ -557,6 +657,17 @@ public final class Store {
             }
             root.put("meals", meals);
             root.put("stickyNote", getStickyNote());
+
+            JSONArray cds = new JSONArray();
+            for (CountdownItem cd : getCountdowns()) {
+                JSONObject o = new JSONObject();
+                o.put("id", cd.id);
+                o.put("label", cd.label);
+                o.put("targetDate", cd.targetDate);
+                o.put("color", cd.colorHex);
+                cds.put(o);
+            }
+            root.put("countdowns", cds);
 
             WeatherConfig wc = getWeatherConfig();
             JSONObject w = new JSONObject();

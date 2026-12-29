@@ -168,12 +168,23 @@ public final class LocalWebServer {
                 send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
             } else if ("POST".equals(method) && "/api/bins".equals(path)) {
                 JSONObject j = new JSONObject(body);
-                store.addBin(j.optString("label", "Bin"), j.optString("color", "#34D399"),
+                String binType = Store.normalizeBinType(j.optString("label", "Green"));
+                String binColor = j.optString("color", "");
+                if (binColor.isEmpty()) binColor = Store.defaultBinColor(binType);
+                store.addBin(binType, binColor,
                         j.optInt("everyWeeks", 1), j.optString("anchorDate", LocalDate.now().toString()));
                 send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
             } else if ("POST".equals(method) && "/api/bins/delete".equals(path)) {
                 JSONObject j = new JSONObject(body);
                 store.deleteBin(j.optString("id", ""));
+                send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
+            } else if ("POST".equals(method) && "/api/countdowns".equals(path)) {
+                JSONObject j = new JSONObject(body);
+                store.addCountdown(j.optString("label", ""), j.optString("targetDate", ""), j.optString("color", "#A78BFA"));
+                send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
+            } else if ("POST".equals(method) && "/api/countdowns/delete".equals(path)) {
+                JSONObject j = new JSONObject(body);
+                store.deleteCountdown(j.optString("id", ""));
                 send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
             } else if ("POST".equals(method) && "/api/meals".equals(path)) {
                 JSONObject j = new JSONObject(body);
@@ -337,14 +348,27 @@ public final class LocalWebServer {
             + "</div>"
             + "<div class='card'>"
             + "<h2>Bin &amp; Recycling Days</h2>"
-            + "<input id='binLabel' placeholder='Bin name (e.g. Recycling, General, Garden)'>"
             + "<div class='flex'>"
-            + "<input id='binDate' type='date' style='flex:1'>"
-            + "<select id='binFreq' style='width:145px'><option value='1'>Every week</option><option value='2'>Every 2 weeks</option></select>"
+            + "<select id='binLabel' style='flex:1'>"
+            + "<option value='Food'>Food (Amber)</option>"
+            + "<option value='Green'>Green Bin</option>"
+            + "<option value='Blue'>Blue Bin</option>"
+            + "<option value='All'>All Bins</option>"
+            + "</select>"
+            + "<select id='binFreq' style='width:155px'><option value='1'>Every week</option><option value='2'>Every 2 weeks</option><option value='3'>Every 3 weeks</option></select>"
             + "</div>"
-            + "<div class='swatches' id='binSw'></div>"
+            + "<div style='font-size:12px;color:#94a3b8;margin-bottom:4px'>Next collection date:</div>"
+            + "<input id='binDate' type='date'>"
             + "<button type='button' class='btn' style='width:100%' onclick='addBin()'>Add Bin Day</button>"
             + "<div id='binList' style='margin-top:10px'></div>"
+            + "</div>"
+            + "<div class='card'>"
+            + "<h2>Milestone Countdowns</h2>"
+            + "<input id='cdLabel' placeholder='Milestone (e.g. Half term, Holiday, Birthday)'>"
+            + "<input id='cdDate' type='date'>"
+            + "<div class='swatches' id='cdSw'></div>"
+            + "<button type='button' class='btn' style='width:100%' onclick='addCd()'>Add Countdown</button>"
+            + "<div id='cdList' style='margin-top:10px'></div>"
             + "</div>"
             + "</div>"
 
@@ -377,12 +401,12 @@ public final class LocalWebServer {
 
             + "<script>"
             + "const COLORS=['#38BDF8','#34D399','#FBBF24','#F472B6','#A78BFA','#FB7185'];"
-            + "const BIN_COLORS=['#34D399','#38BDF8','#FBBF24','#94A3B8','#A78BFA','#FB7185'];"
-            + "let todoCol=COLORS[0], calCol=COLORS[0], binCol=BIN_COLORS[0], state={todos:[],calendars:[],bins:[],meals:{},stickyNote:'',weather:{}};"
+            + "const BIN_MAP={Food:'#F59E0B',Green:'#22C55E',Blue:'#3B82F6',All:'#A855F7'};"
+            + "let todoCol=COLORS[0], calCol=COLORS[0], cdCol=COLORS[4], state={todos:[],calendars:[],bins:[],countdowns:[],meals:{},stickyNote:'',weather:{}};"
             + "function drawSw(id,cols,sel,fn){document.getElementById(id).innerHTML=cols.map(c=>`<div class='sw ${c===sel?'on':''}' style='background:${c}' onclick='${fn}(\"${c}\")'></div>`).join('');}"
             + "function pickTodoCol(c){todoCol=c;drawSw('todoSw',COLORS,todoCol,'pickTodoCol');}"
             + "function pickCalCol(c){calCol=c;drawSw('calSw',COLORS,calCol,'pickCalCol');}"
-            + "function pickBinCol(c){binCol=c;drawSw('binSw',BIN_COLORS,binCol,'pickBinCol');}"
+            + "function pickCdCol(c){cdCol=c;drawSw('cdSw',COLORS,cdCol,'pickCdCol');}"
             + "function tab(t){['todo','home','cal','wx'].forEach(k=>{document.getElementById('p-'+k).classList.toggle('hide',k!==t);document.getElementById('t-'+k).classList.toggle('on',k===t);});}"
             + "async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});return r.json();}"
             + "function esc(s){return (s||'').replace(/[&<>\"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[m]));}"
@@ -397,9 +421,11 @@ public final class LocalWebServer {
             + "document.getElementById('mealInputs').innerHTML=mh;"
             + "const bl=document.getElementById('binList');"
             + "bl.innerHTML=(state.bins||[]).length?state.bins.map(b=>`<div class='row'><span class='dot' style='background:${b.color}'></span><div class='txt'><b>${esc(b.label)}</b><div style='color:#94a3b8;font-size:12px'>Every ${b.everyWeeks===1?'week':b.everyWeeks+' weeks'} from ${esc(b.anchorDate)}</div></div><button type='button' class='del' onclick='delBin(\"${b.id}\")'>âœ•</button></div>`).join(''):'<div style=\"color:#94a3b8;font-size:13px\">No bin schedules added yet.</div>';"
+            + "const cdl=document.getElementById('cdList');"
+            + "cdl.innerHTML=(state.countdowns||[]).length?state.countdowns.map(c=>`<div class='row'><span class='dot' style='background:${c.color}'></span><div class='txt'><b>${esc(c.label)}</b><div style='color:#94a3b8;font-size:12px'>Target: ${esc(c.targetDate)}</div></div><button type='button' class='del' onclick='delCd(\"${c.id}\")'>âœ•</button></div>`).join(''):'<div style=\"color:#94a3b8;font-size:13px\">No countdowns yet.</div>';"
             + "const cl=document.getElementById('calList');"
             + "cl.innerHTML=state.calendars.length?state.calendars.map(c=>`<div class='row'><span class='dot' style='background:${c.color}'></span><div class='txt'><b>${esc(c.name)}</b><div style='color:#94a3b8;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>${esc(c.url)}</div></div><button type='button' class='ghost' onclick='toggleCal(\"${c.id}\")'>${c.enabled?'On':'Off'}</button><button type='button' class='del' onclick='delCal(\"${c.id}\")'>âœ•</button></div>`).join(''):'<div style=\"color:#94a3b8\">No Google Calendars added yet.</div>';}"
-            + "async function load(){document.getElementById('binDate').value=isoDay(0);state=await api('/api/state');render();}"
+            + "async function load(){document.getElementById('binDate').value=isoDay(0);document.getElementById('cdDate').value=isoDay(14);state=await api('/api/state');render();}"
             + "async function addTodo(){const el=document.getElementById('todoText'),tg=document.getElementById('todoTag'),rc=document.getElementById('todoRecur');if(!el.value.trim())return;state=await api('/api/todos',{text:el.value,tag:tg.value,color:todoCol,recur:rc.value});el.value='';render();}"
             + "async function toggleTodo(id){state=await api('/api/todos/toggle',{id});render();}"
             + "async function delTodo(id){state=await api('/api/todos/delete',{id});render();}"
@@ -407,8 +433,10 @@ public final class LocalWebServer {
             + "async function saveNote(){state=await api('/api/note',{note:document.getElementById('noteInput').value});render();showMsg('noteMsg','Updated note on TV!',true);}"
             + "async function clearNote(){state=await api('/api/note',{note:''});render();showMsg('noteMsg','Note cleared.',true);}"
             + "async function saveMeals(){const body={};document.querySelectorAll('.mealIn').forEach(el=>{body[el.dataset.day]=el.value;});state=await api('/api/meals',body);render();showMsg('mealMsg','5-day dinner plan saved to TV!',true);}"
-            + "async function addBin(){const l=document.getElementById('binLabel'),d=document.getElementById('binDate'),f=document.getElementById('binFreq');if(!l.value.trim())return;state=await api('/api/bins',{label:l.value,anchorDate:d.value||isoDay(0),everyWeeks:parseInt(f.value,10)||1,color:binCol});l.value='';render();}"
+            + "async function addBin(){const l=document.getElementById('binLabel').value,d=document.getElementById('binDate').value,f=document.getElementById('binFreq').value;state=await api('/api/bins',{label:l,anchorDate:d||isoDay(0),everyWeeks:parseInt(f,10)||1,color:BIN_MAP[l]||'#22C55E'});render();}"
             + "async function delBin(id){state=await api('/api/bins/delete',{id});render();}"
+            + "async function addCd(){const l=document.getElementById('cdLabel'),d=document.getElementById('cdDate');if(!l.value.trim()||!d.value)return;state=await api('/api/countdowns',{label:l.value,targetDate:d.value,color:cdCol});l.value='';render();}"
+            + "async function delCd(id){state=await api('/api/countdowns/delete',{id});render();}"
             + "async function addCal(){const n=document.getElementById('calName'),u=document.getElementById('calUrl'),b=document.getElementById('addCalBtn');"
             + "const raw=u.value.trim();"
             + "if(!raw){showMsg('calMsg','First paste your Google Calendar Secret .ics URL into the box above (use the link below to copy it).',false);u.focus();return;}"
@@ -425,6 +453,6 @@ public final class LocalWebServer {
             + "async function refreshTv(){await api('/api/refresh',{});}"
             + "async function searchCity(){const q=document.getElementById('cityQ').value.trim();if(!q)return;const d=await api('/api/geocode?q='+encodeURIComponent(q));const res=d.results||[];document.getElementById('cityRes').innerHTML=res.length?res.map(r=>{const lbl=[r.name,r.admin1,r.country].filter(Boolean).join(', ');return `<div class='row'><div class='txt'>${esc(lbl)}</div><button type='button' class='btn' onclick='setCity(${JSON.stringify(lbl)},${r.latitude},${r.longitude})'>Use</button></div>`;}).join(''):'<div style=\"color:#94a3b8\">No matches found.</div>';}"
             + "async function setCity(city,lat,lon){state=await api('/api/weather',{city,lat,lon});document.getElementById('cityRes').innerHTML='';render();}"
-            + "pickTodoCol(COLORS[0]);pickCalCol(COLORS[0]);pickBinCol(BIN_COLORS[0]);load();"
+            + "pickTodoCol(COLORS[0]);pickCalCol(COLORS[0]);pickCdCol(COLORS[4]);load();"
             + "</script></body></html>";
 }

@@ -76,9 +76,10 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     private final TextView todayMeta;
     private final LinearLayout forecastStrip;
 
-    // Calendar header strip (Next Up + Legend) & columns
+    // Calendar header strip (Next Up + Countdowns + Legend) & columns
     private final LinearLayout calStatusBar;
     private final TextView nextUpPill;
+    private final LinearLayout countdownRow;
     private final LinearLayout calLegendRow;
     private final LinearLayout calendarColumnsRow;
     private final TextView stickyNoteBar;
@@ -316,6 +317,12 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         nextUpPill.setEllipsize(TextUtils.TruncateAt.END);
         nextUpPill.setVisibility(GONE);
         calStatusBar.addView(nextUpPill, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        countdownRow = new LinearLayout(ctx);
+        countdownRow.setOrientation(LinearLayout.HORIZONTAL);
+        countdownRow.setGravity(Gravity.CENTER_VERTICAL);
+        calStatusBar.addView(countdownRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         View spacer = new View(ctx);
@@ -626,6 +633,33 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             nextUpPill.setVisibility(GONE);
         }
 
+        // ---- Milestone Countdown Chips ----
+        countdownRow.removeAllViews();
+        List<Store.CountdownItem> cds = store.getCountdowns();
+        List<Store.CountdownItem> upcomingCds = new ArrayList<>();
+        for (Store.CountdownItem c : cds) {
+            if (c.daysRemaining(today) >= 0) upcomingCds.add(c);
+        }
+        upcomingCds.sort((a, b) -> Long.compare(a.daysRemaining(today), b.daysRemaining(today)));
+        int cdShown = Math.min(4, upcomingCds.size());
+        for (int idx = 0; idx < cdShown; idx++) {
+            Store.CountdownItem cd = upcomingCds.get(idx);
+            long days = cd.daysRemaining(today);
+            String suffix = days == 0 ? "Today!" : (days == 1 ? "1d" : (days + "d"));
+            TextView chip = new TextView(getContext());
+            chip.setText(cd.label + " · " + suffix);
+            chip.setTextColor(0xFFF8FAFC);
+            chip.setTextSize(11f);
+            chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            chip.setPadding(dp(9), dp(3.5f), dp(9), dp(3.5f));
+            int tinted = (0x30 << 24) | (cd.colorInt() & 0x00FFFFFF);
+            chip.setBackground(roundRect(tinted, cd.colorInt(), 10));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.leftMargin = (showNextUp || idx > 0) ? dp(8) : 0;
+            countdownRow.addView(chip, clp);
+        }
+
         calLegendRow.removeAllViews();
         for (Store.CalendarSource src : activeSources) {
             LinearLayout chip = new LinearLayout(getContext());
@@ -651,7 +685,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             lbl.setTextSize(11f);
             chip.addView(lbl);
         }
-        calStatusBar.setVisibility((showNextUp || !activeSources.isEmpty()) ? VISIBLE : GONE);
+        calStatusBar.setVisibility((showNextUp || cdShown > 0 || !activeSources.isEmpty()) ? VISIBLE : GONE);
 
         // ---- 5 Equal Day Columns (with Bin Day badges + 5-day Meal Planner footer) ----
         List<Store.BinSchedule> bins = store.getBins();
@@ -689,19 +723,32 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
             numLp.bottomMargin = dp(6);
             col.addView(numTv, numLp);
 
-            // Bin / Recycling Day badges for this date
+            // Bin / Recycling Day badges for this date (Food / Green / Blue / All with custom coloured bin icon)
             for (Store.BinSchedule b : bins) {
                 if (b.matchesDate(day)) {
-                    TextView binChip = new TextView(getContext());
-                    binChip.setText("BIN · " + b.label);
-                    binChip.setTextColor(0xFFFFFFFF);
-                    binChip.setTextSize(10f);
-                    binChip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    binChip.setSingleLine(true);
-                    binChip.setEllipsize(TextUtils.TruncateAt.END);
-                    binChip.setPadding(dp(7), dp(3), dp(7), dp(3));
-                    int tinted = (0x3A << 24) | (b.colorInt() & 0x00FFFFFF);
-                    binChip.setBackground(roundRect(tinted, b.colorInt(), 7));
+                    boolean isAll = "All".equalsIgnoreCase(b.label);
+                    LinearLayout binChip = new LinearLayout(getContext());
+                    binChip.setOrientation(LinearLayout.HORIZONTAL);
+                    binChip.setGravity(Gravity.CENTER_VERTICAL);
+                    binChip.setPadding(dp(7), dp(3.5f), dp(8), dp(3.5f));
+                    int tinted = (0x36 << 24) | (b.colorInt() & 0x00FFFFFF);
+                    binChip.setBackground(roundRect(tinted, b.colorInt(), 8));
+
+                    BinIconView icon = new BinIconView(getContext());
+                    icon.setBinStyle(b.colorInt(), isAll);
+                    LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(15), dp(15));
+                    icLp.rightMargin = dp(6);
+                    binChip.addView(icon, icLp);
+
+                    TextView binTxt = new TextView(getContext());
+                    binTxt.setText(isAll ? "All Bins" : (b.label + " Bin"));
+                    binTxt.setTextColor(0xFFFFFFFF);
+                    binTxt.setTextSize(10.5f);
+                    binTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    binTxt.setSingleLine(true);
+                    binTxt.setEllipsize(TextUtils.TruncateAt.END);
+                    binChip.addView(binTxt);
+
                     LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                     bLp.bottomMargin = dp(6);
@@ -732,7 +779,8 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
                 evList.addView(empty);
             } else {
                 for (IcalParser.CalEvent ev : list) {
-                    evList.addView(buildEventCard(ev, zone, isToday, nowMs));
+                    boolean isNextUp = (ev == nextUpcomingToday);
+                    evList.addView(buildEventCard(ev, zone, isToday, nowMs, isNextUp));
                 }
             }
 
@@ -790,7 +838,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         }
     }
 
-    private View buildEventCard(IcalParser.CalEvent ev, ZoneId zone, boolean isToday, long nowMs) {
+    private View buildEventCard(IcalParser.CalEvent ev, ZoneId zone, boolean isToday, long nowMs, boolean isNextUp) {
         if (ev.allDay) {
             TextView pill = new TextView(getContext());
             pill.setText(ev.title);
@@ -815,7 +863,9 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), dp(6), dp(8), dp(6));
-        row.setBackground(roundRect(isNow ? 0xFF132D2B : BG_EVENT, isNow ? ACCENT_GREEN : 0xFF24324B, 8));
+        int bgCol = isNow ? 0xFF132D2B : (isNextUp ? 0xFF12273F : BG_EVENT);
+        int bdrCol = isNow ? ACCENT_GREEN : (isNextUp ? ACCENT_CYAN : 0xFF24324B);
+        row.setBackground(roundRect(bgCol, bdrCol, 8));
         if (isPast) row.setAlpha(0.42f);
 
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
@@ -825,7 +875,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
 
         View bar = new View(getContext());
         GradientDrawable barBg = new GradientDrawable();
-        barBg.setColor(isNow ? ACCENT_GREEN : ev.color);
+        barBg.setColor(isNow ? ACCENT_GREEN : (isNextUp ? ACCENT_CYAN : ev.color));
         barBg.setCornerRadius(dp(2));
         bar.setBackground(barBg);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(3.5f), LinearLayout.LayoutParams.MATCH_PARENT);
@@ -838,8 +888,9 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         String startStr = Instant.ofEpochMilli(ev.startMillis).atZone(zone).format(TIME_FMT);
         String endStr = Instant.ofEpochMilli(ev.endMillis).atZone(zone).format(TIME_FMT);
         TextView timeTv = new TextView(getContext());
-        timeTv.setText((isNow ? "NOW · " : "") + startStr + "–" + endStr);
-        timeTv.setTextColor(isNow ? ACCENT_GREEN : ev.color);
+        String prefix = isNow ? "NOW · " : (isNextUp ? "NEXT · " : "");
+        timeTv.setText(prefix + startStr + "–" + endStr);
+        timeTv.setTextColor(isNow ? ACCENT_GREEN : (isNextUp ? ACCENT_CYAN : ev.color));
         timeTv.setTextSize(10.5f);
         timeTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         txtCol.addView(timeTv);
