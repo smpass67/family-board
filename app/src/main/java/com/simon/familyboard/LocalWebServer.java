@@ -186,6 +186,15 @@ public final class LocalWebServer {
                 JSONObject j = new JSONObject(body);
                 store.deleteCountdown(j.optString("id", ""));
                 send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
+            } else if ("POST".equals(method) && "/api/schedule".equals(path)) {
+                JSONObject j = new JSONObject(body);
+                store.setActiveHours(j.optString("activeStart", Store.DEFAULT_ACTIVE_START),
+                        j.optString("activeEnd", Store.DEFAULT_ACTIVE_END));
+                send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
+            } else if ("POST".equals(method) && "/api/clock-preview".equals(path)) {
+                JSONObject j = new JSONObject(body);
+                DashboardView.requestClockPreview(j.optBoolean("on", false));
+                send(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
             } else if ("POST".equals(method) && "/api/meals".equals(path)) {
                 JSONObject j = new JSONObject(body);
                 Map<String, String> updates = new HashMap<>();
@@ -370,6 +379,20 @@ public final class LocalWebServer {
             + "<button type='button' class='btn' style='width:100%' onclick='addCd()'>Add Countdown</button>"
             + "<div id='cdList' style='margin-top:10px'></div>"
             + "</div>"
+            + "<div class='card'>"
+            + "<h2>Display Schedule (Screen Saver)</h2>"
+            + "<div style='font-size:12.5px;color:#94a3b8;margin-bottom:8px'>Full Family Board stays awake during Active Hours; outside those hours it switches to a pure-black dimmed floating clock.</div>"
+            + "<div class='flex'>"
+            + "<div style='flex:1'><div style='font-size:12px;color:#94a3b8;margin-bottom:3px'>Active from</div><input id='actStart' type='time' value='06:00'></div>"
+            + "<div style='flex:1'><div style='font-size:12px;color:#94a3b8;margin-bottom:3px'>Night clock at</div><input id='actEnd' type='time' value='23:00'></div>"
+            + "</div>"
+            + "<div class='flex'>"
+            + "<button type='button' class='btn' style='flex:1' onclick='saveSched()'>Save Hours</button>"
+            + "<button type='button' class='ghost' onclick='previewClock(true)'>Preview Night Clock</button>"
+            + "<button type='button' class='ghost' onclick='previewClock(false)'>Show Board</button>"
+            + "</div>"
+            + "<div id='schedMsg' class='msg'></div>"
+            + "</div>"
             + "</div>"
 
             // ---- CALENDARS TAB ----
@@ -415,6 +438,8 @@ public final class LocalWebServer {
             + "function showMsg(id,txt,ok){const m=document.getElementById(id);m.textContent=txt;m.className='msg '+(ok?'ok':'err');}"
             + "function render(){document.getElementById('curCity').textContent=state.weather.city||'London, United Kingdom';"
             + "document.getElementById('noteInput').value=state.stickyNote||'';"
+            + "document.getElementById('actStart').value=state.activeStart||'06:00';"
+            + "document.getElementById('actEnd').value=state.activeEnd||'23:00';"
             + "const tl=document.getElementById('todoList');"
             + "tl.innerHTML=state.todos.length?state.todos.map(t=>`<div class='row'><input type='checkbox' ${t.done?'checked':''} style='width:22px;height:22px;margin:0' onchange='toggleTodo(\"${t.id}\")'><span class='dot' style='background:${t.color}'></span><div class='txt ${t.done?'done':''}'>${esc(t.text)}${t.tag?` <span style='color:#94a3b8;font-size:12px'>Â· ${esc(t.tag)}</span>`:''}${t.recur&&t.recur!=='none'?` <span style='color:#38bdf8;font-size:11px'>â†» ${t.recur}</span>`:''}</div><button type='button' class='del' onclick='delTodo(\"${t.id}\")'>âœ•</button></div>`).join(''):'<div style=\"color:#94a3b8\">No tasks yet.</div>';"
             + "let mh='';for(let i=0;i<5;i++){const k=isoDay(i),v=(state.meals||{})[k]||'';mh+=`<div style='margin-bottom:8px'><div style='font-size:12px;color:#94a3b8;margin-bottom:3px'>${dayLabel(i)}</div><input class='mealIn' data-day='${k}' value='${esc(v)}' style='margin:0' placeholder='Dinner idea...'></div>`;}"
@@ -437,6 +462,8 @@ public final class LocalWebServer {
             + "async function delBin(id){state=await api('/api/bins/delete',{id});render();}"
             + "async function addCd(){const l=document.getElementById('cdLabel'),d=document.getElementById('cdDate');if(!l.value.trim()||!d.value)return;state=await api('/api/countdowns',{label:l.value,targetDate:d.value,color:cdCol});l.value='';render();}"
             + "async function delCd(id){state=await api('/api/countdowns/delete',{id});render();}"
+            + "async function saveSched(){state=await api('/api/schedule',{activeStart:document.getElementById('actStart').value,activeEnd:document.getElementById('actEnd').value});render();showMsg('schedMsg','Schedule saved! Board active '+state.activeStart+' to '+state.activeEnd+'.',true);}"
+            + "async function previewClock(on){await api('/api/clock-preview',{on});showMsg('schedMsg',on?'Showing dimmed floating clock on TV (press any remote key or Show Board to exit).':'Back to full Family Board.',true);}"
             + "async function addCal(){const n=document.getElementById('calName'),u=document.getElementById('calUrl'),b=document.getElementById('addCalBtn');"
             + "const raw=u.value.trim();"
             + "if(!raw){showMsg('calMsg','First paste your Google Calendar Secret .ics URL into the box above (use the link below to copy it).',false);u.focus();return;}"

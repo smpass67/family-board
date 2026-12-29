@@ -35,6 +35,11 @@ public final class Store {
     private static final String KEY_MEALS = "meals_json";
     private static final String KEY_NOTE = "sticky_note";
     private static final String KEY_COUNTDOWNS = "countdowns_json";
+    private static final String KEY_ACTIVE_START = "active_start_hhmm";
+    private static final String KEY_ACTIVE_END = "active_end_hhmm";
+
+    public static final String DEFAULT_ACTIVE_START = "06:00";
+    public static final String DEFAULT_ACTIVE_END = "23:00";
     private static final String KEY_CITY = "weather_city";
     private static final String KEY_LAT = "weather_lat";
     private static final String KEY_LON = "weather_lon";
@@ -577,6 +582,50 @@ public final class Store {
         saveCountdownsInternal(next);
     }
 
+    // ---- Active Hours Schedule (default 06:00 to 23:00; outside -> dimmed floating clock) ----
+
+    public synchronized String getActiveStart() {
+        return prefs.getString(KEY_ACTIVE_START, DEFAULT_ACTIVE_START);
+    }
+
+    public synchronized String getActiveEnd() {
+        return prefs.getString(KEY_ACTIVE_END, DEFAULT_ACTIVE_END);
+    }
+
+    public synchronized void setActiveHours(String startHHmm, String endHHmm) {
+        String s = isValidHHmm(startHHmm) ? startHHmm.trim() : DEFAULT_ACTIVE_START;
+        String e = isValidHHmm(endHHmm) ? endHHmm.trim() : DEFAULT_ACTIVE_END;
+        prefs.edit().putString(KEY_ACTIVE_START, s).putString(KEY_ACTIVE_END, e).apply();
+        notifyListeners(false);
+    }
+
+    public boolean isNightClockTime(java.time.LocalTime now) {
+        int cur = now.getHour() * 60 + now.getMinute();
+        int start = parseMinutes(getActiveStart(), 6 * 60);
+        int end = parseMinutes(getActiveEnd(), 23 * 60);
+        if (start == end) return false; // 24h active
+        if (start < end) {
+            // Normal daytime window e.g. 06:00..23:00 -> active inside [start, end), night outside
+            return cur < start || cur >= end;
+        } else {
+            // Overnight active window e.g. 22:00..06:00
+            return cur >= end && cur < start;
+        }
+    }
+
+    private static boolean isValidHHmm(String s) {
+        return s != null && s.trim().matches("^([01]\\d|2[0-3]):[0-5]\\d$");
+    }
+
+    private static int parseMinutes(String hhmm, int fallback) {
+        try {
+            String[] p = hhmm.trim().split(":");
+            return Integer.parseInt(p[0]) * 60 + Integer.parseInt(p[1]);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
     // ---- Weather config & caches ----
 
     public synchronized WeatherConfig getWeatherConfig() {
@@ -668,6 +717,8 @@ public final class Store {
                 cds.put(o);
             }
             root.put("countdowns", cds);
+            root.put("activeStart", getActiveStart());
+            root.put("activeEnd", getActiveEnd());
 
             WeatherConfig wc = getWeatherConfig();
             JSONObject w = new JSONObject();

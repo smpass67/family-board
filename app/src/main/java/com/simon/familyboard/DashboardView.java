@@ -65,6 +65,26 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     private final ExecutorService bg = Executors.newFixedThreadPool(2);
 
     private final LinearLayout container;
+    private final FloatingClockView floatingClock;
+    private boolean nightClockActive = false;
+    private long tempWakeUntilMs = 0L;
+    private static volatile boolean previewClockRequested = false;
+
+    public static void requestClockPreview(boolean on) {
+        previewClockRequested = on;
+        Store.notifyListeners(false);
+    }
+
+    /** Called on remote key press: if night floating clock is showing, temporarily wake board for 5 min. */
+    public boolean handleRemoteWake() {
+        if (nightClockActive) {
+            previewClockRequested = false;
+            tempWakeUntilMs = System.currentTimeMillis() + 5 * 60_000L;
+            updateDisplayMode();
+            return true;
+        }
+        return false;
+    }
     private final TextView clockView;
     private final TextView dateView;
 
@@ -154,6 +174,10 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         int padV = dp(16);
         container.setPadding(padH, padV, padH, padV);
         addView(container, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        floatingClock = new FloatingClockView(ctx);
+        floatingClock.setVisibility(GONE);
+        addView(floatingClock, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         // ===================== TOP STRIP =====================
         LinearLayout topStrip = new LinearLayout(ctx);
@@ -424,6 +448,28 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         renderWeather();
         renderCalendars();
         renderTodos();
+        updateDisplayMode();
+    }
+
+    private void updateDisplayMode() {
+        long nowMs = System.currentTimeMillis();
+        boolean inNightWindow = store.isNightClockTime(LocalTime.now());
+        boolean shouldShowClock = previewClockRequested || (inNightWindow && nowMs >= tempWakeUntilMs);
+        if (!inNightWindow) {
+            tempWakeUntilMs = 0L; // Reset temp wake once morning arrives
+        }
+        if (shouldShowClock == nightClockActive) return;
+        nightClockActive = shouldShowClock;
+        if (nightClockActive) {
+            container.setVisibility(INVISIBLE);
+            floatingClock.setVisibility(VISIBLE);
+            floatingClock.bringToFront();
+            floatingClock.startFloating();
+        } else {
+            floatingClock.stopFloating();
+            floatingClock.setVisibility(GONE);
+            container.setVisibility(VISIBLE);
+        }
     }
 
     public void openQrSetup() {
@@ -437,6 +483,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     public void startLoops() {
         Store.addListener(this);
         ui.removeCallbacksAndMessages(null);
+        updateDisplayMode();
         ui.post(clockTicker);
         ui.postDelayed(pixelShifter, 180_000L);
         ui.post(calendarRefresher);
@@ -446,10 +493,12 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
     public void stopLoops() {
         Store.removeListener(this);
         ui.removeCallbacksAndMessages(null);
+        floatingClock.stopFloating();
     }
 
     @Override
     public void onDataChanged(boolean refreshRemote) {
+        updateDisplayMode();
         renderTodos();
         if (refreshRemote) {
             refreshCalendarsAsync();
@@ -474,6 +523,7 @@ public final class DashboardView extends FrameLayout implements Store.Listener {
         clockView.setText(LocalTime.now().format(CLOCK_FMT));
         dateView.setText(LocalDate.now().format(DATE_FMT));
         todoFooter.setText("Phone edit: " + LocalWebServer.getUrl().replace("http://", ""));
+        updateDisplayMode();
     }
 
     private void refreshWeatherAsync() {
