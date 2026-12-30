@@ -87,3 +87,7 @@ com.amazon.dummy.contacts
 com.amazon.dummy.gallery
 com.amazon.dummy.music
 com.amazon.dummy.settings
+
+# Suppress background OAuth & Unsupported Browser Link popups
+com.amazon.tv.intentsupport
+com.amazon.tv.ottssocompanionapp

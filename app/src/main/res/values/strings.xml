@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Family Board</string>
+    <string name="shutdown_guard_label">Family Board Keep-Awake Guard</string>
+    <string name="shutdown_guard_desc">Dismisses Fire TV 4-hour inactivity shutdown popups while Family Board is running.</string>
 </resources>

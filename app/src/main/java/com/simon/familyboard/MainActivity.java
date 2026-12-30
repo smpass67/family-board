@@ -13,8 +13,14 @@ import android.view.WindowManager;
  * 06:00-23:00 shows the full Family Board; 23:00-06:00 switches to a pure-black dimmed floating clock.
  */
 public final class MainActivity extends Activity {
+    private static volatile boolean running = false;
+    private static volatile long lastPausedMs = 0L;
     private DashboardView dashboard;
     private PowerManager.WakeLock wakeLock;
+
+    public static boolean isRunning() {
+        return running || (System.currentTimeMillis() - lastPausedMs < 15_000L);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,6 +35,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        running = true;
         hideSystemUi();
         acquireWakeLock();
         if (dashboard != null) dashboard.startLoops();
@@ -36,6 +43,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        running = false;
+        lastPausedMs = System.currentTimeMillis();
         if (dashboard != null) dashboard.stopLoops();
         releaseWakeLock();
         super.onPause();
