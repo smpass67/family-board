@@ -37,6 +37,7 @@ public final class Store {
     private static final String KEY_COUNTDOWNS = "countdowns_json";
     private static final String KEY_ACTIVE_START = "active_start_hhmm";
     private static final String KEY_ACTIVE_END = "active_end_hhmm";
+    private static final String KEY_AUTO_START = "auto_start_on_wake";
 
     public static final String DEFAULT_ACTIVE_START = "06:00";
     public static final String DEFAULT_ACTIVE_END = "23:00";
@@ -599,6 +600,15 @@ public final class Store {
         notifyListeners(false);
     }
 
+    public synchronized boolean isAutoStartEnabled() {
+        return prefs.getBoolean(KEY_AUTO_START, true);
+    }
+
+    public synchronized void setAutoStartEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_AUTO_START, enabled).apply();
+        notifyListeners(false);
+    }
+
     public boolean isNightClockTime(java.time.LocalTime now) {
         int cur = now.getHour() * 60 + now.getMinute();
         int start = parseMinutes(getActiveStart(), 6 * 60);
@@ -719,6 +729,7 @@ public final class Store {
             root.put("countdowns", cds);
             root.put("activeStart", getActiveStart());
             root.put("activeEnd", getActiveEnd());
+            root.put("autoStart", isAutoStartEnabled());
 
             WeatherConfig wc = getWeatherConfig();
             JSONObject w = new JSONObject();

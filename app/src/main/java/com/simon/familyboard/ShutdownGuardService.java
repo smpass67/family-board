@@ -1,9 +1,14 @@
 package com.simon.familyboard;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.os.UserManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -12,12 +17,74 @@ import java.util.Deque;
 
 /**
  * Narrowly scoped guard watching only com.amazon.tv.quicksettings window changes (no key filtering).
- * If Fire OS's EU ErP 4-hour inactivity popup (ShutdownTimerWarningActivity) appears,
- * clicks Continue / dismisses it automatically so the always-on Family Board stays awake.
+ * 1) Automatically dismisses Fire OS's EU ErP 4-hour inactivity popup (ShutdownTimerWarningActivity).
+ * 2) Automatically opens Family Board when the Fire TV wakes from standby (ACTION_SCREEN_ON)
+ *    or finishes cold booting (when Auto-start is enabled in Store).
  */
 public final class ShutdownGuardService extends AccessibilityService {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private long lastHandledMs = 0L;
+    private long lastAutoLaunchMs = 0L;
+    private BroadcastReceiver screenReceiver;
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        registerScreenReceiver();
+
+        // On cold boot (within first 3 minutes of uptime), schedule Family Board launch once unlocked
+        if (SystemClock.elapsedRealtime() < 180_000L) {
+            ui.postDelayed(() -> triggerAutoLaunchIfEnabled(4000L), 2000L);
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (screenReceiver != null) {
+            try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
+            screenReceiver = null;
+        }
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    private void registerScreenReceiver() {
+        if (screenReceiver != null) return;
+        screenReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (intent != null && Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                    triggerAutoLaunchIfEnabled(1800L);
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        registerReceiver(screenReceiver, f);
+    }
+
+    private void triggerAutoLaunchIfEnabled(long delayMs) {
+        try {
+            UserManager um = (UserManager) getSystemService(USER_SERVICE);
+            if (um != null && !um.isUserUnlocked()) return;
+            if (!Store.get(this).isAutoStartEnabled()) return;
+            if (MainActivity.isCurrentlyForeground()) return;
+
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastAutoLaunchMs < 6000L) return;
+            lastAutoLaunchMs = now;
+
+            LocalWebServer.ensureStarted(this);
+            // Launch cleanly after Fire OS / HomeKeyService settles on wake/boot
+            BootReceiver.scheduleBoardLaunch(this, delayMs);
+            // Safety second check in case HomeKeyService redirected Amazon Home right after wake
+            ui.postDelayed(() -> {
+                try {
+                    if (Store.get(this).isAutoStartEnabled() && !MainActivity.isCurrentlyForeground()) {
+                        BootReceiver.scheduleBoardLaunch(this, 300L);
+                    }
+                } catch (Exception ignored) {}
+            }, delayMs + 3200L);
+        } catch (Exception ignored) {}
+    }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -31,7 +98,6 @@ public final class ShutdownGuardService extends AccessibilityService {
         if (now - lastHandledMs < 3000L) return;
         lastHandledMs = now;
 
-        // Give the dialog a brief moment to lay out its Continue button, then click or dismiss it
         ui.postDelayed(this::dismissShutdownWarning, 600L);
     }
 
@@ -57,15 +123,8 @@ public final class ShutdownGuardService extends AccessibilityService {
         if (!clicked) {
             performGlobalAction(GLOBAL_ACTION_BACK);
         }
-        // If Family Board was open, ensure it stays in front
         if (MainActivity.isRunning()) {
-            ui.postDelayed(() -> {
-                try {
-                    Intent i = new Intent(this, MainActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                    startActivity(i);
-                } catch (Exception ignored) {}
-            }, 500L);
+            ui.postDelayed(() -> BootReceiver.scheduleBoardLaunch(this, 200L), 400L);
         }
     }
 

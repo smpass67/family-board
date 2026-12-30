@@ -190,6 +190,7 @@ public final class LocalWebServer {
                 JSONObject j = new JSONObject(body);
                 store.setActiveHours(j.optString("activeStart", Store.DEFAULT_ACTIVE_START),
                         j.optString("activeEnd", Store.DEFAULT_ACTIVE_END));
+                if (j.has("autoStart")) store.setAutoStartEnabled(j.optBoolean("autoStart", true));
                 send(out, 200, "application/json; charset=utf-8", store.exportStateJson().toString());
             } else if ("POST".equals(method) && "/api/clock-preview".equals(path)) {
                 JSONObject j = new JSONObject(body);
@@ -386,6 +387,7 @@ public final class LocalWebServer {
             + "<div style='flex:1'><div style='font-size:12px;color:#94a3b8;margin-bottom:3px'>Active from</div><input id='actStart' type='time' value='06:00'></div>"
             + "<div style='flex:1'><div style='font-size:12px;color:#94a3b8;margin-bottom:3px'>Night clock at</div><input id='actEnd' type='time' value='23:00'></div>"
             + "</div>"
+            + "<label class='flex' style='margin-bottom:10px;cursor:pointer'><input id='autoStart' type='checkbox' style='width:20px;height:20px;margin:0'><span>Auto-open Family Board when TV turns on</span></label>"
             + "<div class='flex'>"
             + "<button type='button' class='btn' style='flex:1' onclick='saveSched()'>Save Hours</button>"
             + "<button type='button' class='ghost' onclick='previewClock(true)'>Preview Night Clock</button>"
@@ -440,6 +442,7 @@ public final class LocalWebServer {
             + "document.getElementById('noteInput').value=state.stickyNote||'';"
             + "document.getElementById('actStart').value=state.activeStart||'06:00';"
             + "document.getElementById('actEnd').value=state.activeEnd||'23:00';"
+            + "document.getElementById('autoStart').checked=(state.autoStart!==false);"
             + "const tl=document.getElementById('todoList');"
             + "tl.innerHTML=state.todos.length?state.todos.map(t=>`<div class='row'><input type='checkbox' ${t.done?'checked':''} style='width:22px;height:22px;margin:0' onchange='toggleTodo(\"${t.id}\")'><span class='dot' style='background:${t.color}'></span><div class='txt ${t.done?'done':''}'>${esc(t.text)}${t.tag?` <span style='color:#94a3b8;font-size:12px'>Â· ${esc(t.tag)}</span>`:''}${t.recur&&t.recur!=='none'?` <span style='color:#38bdf8;font-size:11px'>â†» ${t.recur}</span>`:''}</div><button type='button' class='del' onclick='delTodo(\"${t.id}\")'>âœ•</button></div>`).join(''):'<div style=\"color:#94a3b8\">No tasks yet.</div>';"
             + "let mh='';for(let i=0;i<5;i++){const k=isoDay(i),v=(state.meals||{})[k]||'';mh+=`<div style='margin-bottom:8px'><div style='font-size:12px;color:#94a3b8;margin-bottom:3px'>${dayLabel(i)}</div><input class='mealIn' data-day='${k}' value='${esc(v)}' style='margin:0' placeholder='Dinner idea...'></div>`;}"
@@ -462,7 +465,7 @@ public final class LocalWebServer {
             + "async function delBin(id){state=await api('/api/bins/delete',{id});render();}"
             + "async function addCd(){const l=document.getElementById('cdLabel'),d=document.getElementById('cdDate');if(!l.value.trim()||!d.value)return;state=await api('/api/countdowns',{label:l.value,targetDate:d.value,color:cdCol});l.value='';render();}"
             + "async function delCd(id){state=await api('/api/countdowns/delete',{id});render();}"
-            + "async function saveSched(){state=await api('/api/schedule',{activeStart:document.getElementById('actStart').value,activeEnd:document.getElementById('actEnd').value});render();showMsg('schedMsg','Schedule saved! Board active '+state.activeStart+' to '+state.activeEnd+'.',true);}"
+            + "async function saveSched(){state=await api('/api/schedule',{activeStart:document.getElementById('actStart').value,activeEnd:document.getElementById('actEnd').value,autoStart:document.getElementById('autoStart').checked});render();showMsg('schedMsg','Schedule saved! Board active '+state.activeStart+' to '+state.activeEnd+(state.autoStart?' Â· Auto-start ON':' Â· Auto-start OFF'),true);}"
             + "async function previewClock(on){await api('/api/clock-preview',{on});showMsg('schedMsg',on?'Showing dimmed floating clock on TV (press any remote key or Show Board to exit).':'Back to full Family Board.',true);}"
             + "async function addCal(){const n=document.getElementById('calName'),u=document.getElementById('calUrl'),b=document.getElementById('addCalBtn');"
             + "const raw=u.value.trim();"

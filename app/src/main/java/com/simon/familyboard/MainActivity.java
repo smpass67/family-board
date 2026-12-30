@@ -22,6 +22,10 @@ public final class MainActivity extends Activity {
         return running || (System.currentTimeMillis() - lastPausedMs < 15_000L);
     }
 
+    public static boolean isCurrentlyForeground() {
+        return running;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
